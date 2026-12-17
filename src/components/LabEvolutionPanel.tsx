@@ -1,16 +1,23 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceArea, ReferenceLine,
 } from 'recharts';
-import { FlaskConical, FileUp, ChevronDown, ChevronRight, ArrowUpRight, ArrowDownRight, Minus, AlertTriangle, Info } from 'lucide-react';
+import { FlaskConical, FileUp, ChevronDown, ChevronRight, ArrowUpRight, ArrowDownRight, Minus, AlertTriangle, Info, ListChecks } from 'lucide-react';
 import { MedicalEvent } from '../types';
-import { buildLabSeries, LabSeries, Evolution, LAB_GROUPS } from '../utils/labCatalog';
+import { buildLabSeries, LabSeries, Evolution, LAB_GROUPS, eventLabValues, paramInfo } from '../utils/labCatalog';
 import LabImportModal, { LabImportItem } from './LabImportModal';
 
 interface Props {
   events: MedicalEvent[];
   onImport: (items: LabImportItem[]) => void;
 }
+
+// Análisis que el usuario sacó de la comparación. Se guardan los excluidos (no los incluidos)
+// para que un análisis nuevo entre en la comparación sin tener que marcarlo.
+const EXCLUDED_KEY = 'hc-lab-excluded';
+const loadExcluded = (): string[] => {
+  try { return JSON.parse(localStorage.getItem(EXCLUDED_KEY) || '[]'); } catch { return []; }
+};
 
 const TREATMENT_TYPES = ['Cirugía', 'Quimioterapia', 'Radioterapia', 'Inmunoterapia'];
 const SERIES_COLOR = '#2563eb';
@@ -117,8 +124,24 @@ export default function LabEvolutionPanel({ events, onImport }: Props) {
   const [onlyOut, setOnlyOut] = useState(false);
   const [open, setOpen] = useState<Record<string, boolean>>({});
 
-  const series = useMemo(() => buildLabSeries(events), [events]);
-  const labEvents = events.filter((e) => e.type === 'Laboratorio' && (e.labValues?.length || e.labResults));
+  const [excluded, setExcluded] = useState<string[]>(loadExcluded);
+  const [showPicker, setShowPicker] = useState(false);
+  useEffect(() => {
+    try { localStorage.setItem(EXCLUDED_KEY, JSON.stringify(excluded)); } catch { /* sin lugar: no se recuerda */ }
+  }, [excluded]);
+
+  const labEvents = useMemo(
+    () => events
+      .filter((e) => e.type === 'Laboratorio' && eventLabValues(e).length > 0)
+      .sort((a, b) => b.date.localeCompare(a.date)),
+    [events],
+  );
+  const included = useMemo(() => labEvents.filter((e) => !excluded.includes(e.id)), [labEvents, excluded]);
+  const series = useMemo(() => buildLabSeries(included), [included]);
+  const toggleEvent = (id: string) =>
+    setExcluded((x) => (x.includes(id) ? x.filter((i) => i !== id) : [...x, id]));
+  const setAll = (on: boolean) =>
+    setExcluded((x) => (on ? x.filter((id) => !labEvents.some((e) => e.id === id)) : [...new Set([...x, ...labEvents.map((e) => e.id)])]));
   const treatments = events.filter((e) => TREATMENT_TYPES.includes(e.type));
   const lastDate = series.reduce((d, s) => (s.last.date > d ? s.last.date : d), '');
   const outNow = series.filter((s) => s.last.date === lastDate && (s.status === 'bajo' || s.status === 'alto'));
@@ -144,8 +167,8 @@ export default function LabEvolutionPanel({ events, onImport }: Props) {
         {series.length > 0 && (
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3" id="lab-summary">
             <div className="bg-slate-50 rounded-xl p-4">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Análisis cargados</p>
-              <p className="text-2xl font-bold text-slate-900">{labEvents.length}</p>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Análisis comparados</p>
+              <p className="text-2xl font-bold text-slate-900">{included.length}{included.length !== labEvents.length && <span className="text-sm font-normal text-slate-400"> de {labEvents.length}</span>}</p>
               <p className="text-xs text-slate-500">{series.length} parámetros seguidos</p>
             </div>
             <div className="bg-slate-50 rounded-xl p-4">
@@ -161,9 +184,69 @@ export default function LabEvolutionPanel({ events, onImport }: Props) {
         )}
       </div>
 
+      {labEvents.length > 0 && (
+        <section className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden" id="lab-picker">
+          <button
+            onClick={() => setShowPicker((v) => !v)}
+            className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-50 cursor-pointer"
+            id="btn-lab-picker"
+          >
+            <span className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+              <ListChecks className="w-4 h-4 text-blue-600" />
+              Elegir qué análisis comparar
+              <span className="font-normal text-slate-500">({included.length} de {labEvents.length} seleccionados)</span>
+            </span>
+            {showPicker ? <ChevronDown className="w-4 h-4 text-slate-400" /> : <ChevronRight className="w-4 h-4 text-slate-400" />}
+          </button>
+          {showPicker && (
+            <div className="border-t border-slate-100 p-4 space-y-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <button onClick={() => setAll(true)} className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer" id="btn-lab-all">Marcar todos</button>
+                <button onClick={() => setAll(false)} className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer" id="btn-lab-none">Desmarcar todos</button>
+                <span className="text-slate-500">Desmarca los que no quieras incluir en las tablas y gráficos.</span>
+              </div>
+              <ul className="divide-y divide-slate-100 border border-slate-100 rounded-xl">
+                {labEvents.map((e) => {
+                  const values = eventLabValues(e);
+                  const groups = [...new Set(values.map((v) => paramInfo(v.key, v.name).group))]
+                    .sort((a, b) => LAB_GROUPS.indexOf(a) - LAB_GROUPS.indexOf(b));
+                  const on = !excluded.includes(e.id);
+                  return (
+                    <li key={e.id}>
+                      <label className={`flex items-start gap-3 p-3 cursor-pointer hover:bg-blue-50/40 ${on ? '' : 'opacity-60'}`} data-testid="lab-picker-item">
+                        <input type="checkbox" className="mt-0.5 w-4 h-4 accent-blue-600" checked={on} onChange={() => toggleEvent(e.id)} />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex flex-wrap items-baseline gap-x-2">
+                            <span className="font-bold text-slate-900 text-sm">{fmtDate(e.date)}</span>
+                            <span className="text-sm text-slate-700">{e.title}</span>
+                          </span>
+                          <span className="block text-[11px] text-slate-500">
+                            {values.length} valores{e.institution ? ` · ${e.institution}` : ''}{e.professional ? ` · ${e.professional}` : ''}
+                          </span>
+                          <span className="flex flex-wrap gap-1 mt-1">
+                            {groups.map((g) => (
+                              <span key={g} className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">{g}</span>
+                            ))}
+                          </span>
+                          <span className="block text-[10px] text-slate-400 mt-1 truncate" title={values.map((v) => paramInfo(v.key, v.name).label).join(', ')}>
+                            {values.map((v) => paramInfo(v.key, v.name).label).join(', ')}
+                          </span>
+                        </span>
+                      </label>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+        </section>
+      )}
+
       {series.length === 0 ? (
         <p className="text-sm text-slate-500 bg-white border border-dashed border-slate-200 rounded-xl p-8 text-center">
-          Todavía no hay valores de laboratorio. Toca "Cargar PDF de laboratorio" para leer tus informes.
+          {labEvents.length > 0
+            ? 'No hay ningún análisis seleccionado. Abre "Elegir qué análisis comparar" y marca los que quieras ver.'
+            : 'Todavía no hay valores de laboratorio. Toca "Cargar PDF de laboratorio" para leer tus informes.'}
         </p>
       ) : (
         <>
