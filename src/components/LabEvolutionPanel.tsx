@@ -2,13 +2,15 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceArea, ReferenceLine,
 } from 'recharts';
-import { FlaskConical, FileUp, ChevronDown, ChevronRight, ArrowUpRight, ArrowDownRight, Minus, AlertTriangle, Info, ListChecks } from 'lucide-react';
-import { MedicalEvent } from '../types';
+import { FlaskConical, FileUp, ChevronDown, ChevronRight, ArrowUpRight, ArrowDownRight, Minus, AlertTriangle, Info, ListChecks, FileDown } from 'lucide-react';
+import { MedicalEvent, PersonalData } from '../types';
+import { generateLabComparisonPDF } from '../utils/labPdf';
 import { buildLabSeries, LabSeries, Evolution, LAB_GROUPS, eventLabValues, paramInfo } from '../utils/labCatalog';
 import LabImportModal, { LabImportItem } from './LabImportModal';
 
 interface Props {
   events: MedicalEvent[];
+  personalData?: PersonalData;
   onImport: (items: LabImportItem[]) => void;
 }
 
@@ -119,7 +121,7 @@ function SeriesChart({ s, treatments }: { s: LabSeries; treatments: MedicalEvent
   );
 }
 
-export default function LabEvolutionPanel({ events, onImport }: Props) {
+export default function LabEvolutionPanel({ events, personalData, onImport }: Props) {
   const [showImport, setShowImport] = useState(false);
   const [onlyOut, setOnlyOut] = useState(false);
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -159,9 +161,21 @@ export default function LabEvolutionPanel({ events, onImport }: Props) {
               <p className="text-xs text-slate-500">Historial y estadística de cada valor, comparado con su rango normal y con tus tratamientos.</p>
             </div>
           </div>
+          <div className="flex flex-wrap gap-2">
+          {series.length > 0 && (
+            <button
+              onClick={() => generateLabComparisonPDF(personalData, included, visible)}
+              className="px-4 py-2.5 bg-white border border-blue-200 hover:bg-blue-50 text-blue-700 font-bold rounded-xl text-sm flex items-center gap-2 cursor-pointer"
+              id="btn-lab-pdf"
+              title="Descarga un PDF con la comparación de los análisis seleccionados, para enviar a tu médico"
+            >
+              <FileDown className="w-4 h-4" /> PDF comparativo
+            </button>
+          )}
           <button onClick={() => setShowImport(true)} className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-sm flex items-center gap-2 cursor-pointer" id="btn-open-lab-import">
             <FileUp className="w-4 h-4" /> Cargar PDF de laboratorio
           </button>
+          </div>
         </div>
 
         {series.length > 0 && (
@@ -203,7 +217,7 @@ export default function LabEvolutionPanel({ events, onImport }: Props) {
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <button onClick={() => setAll(true)} className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer" id="btn-lab-all">Marcar todos</button>
                 <button onClick={() => setAll(false)} className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer" id="btn-lab-none">Desmarcar todos</button>
-                <span className="text-slate-500">Desmarca los que no quieras incluir en las tablas y gráficos.</span>
+                <span className="text-slate-500">Desmarca los que no quieras incluir en las tablas, los gráficos y el PDF comparativo.</span>
               </div>
               <ul className="divide-y divide-slate-100 border border-slate-100 rounded-xl">
                 {labEvents.map((e) => {
@@ -252,7 +266,7 @@ export default function LabEvolutionPanel({ events, onImport }: Props) {
         <>
           <label className="flex items-center gap-2 text-sm text-slate-600 cursor-pointer w-fit">
             <input type="checkbox" checked={onlyOut} onChange={(e) => setOnlyOut(e.target.checked)} id="chk-only-out" />
-            Mostrar solo los valores fuera de rango en su último análisis
+            Mostrar solo los valores fuera de rango en su último análisis (también en el PDF)
           </label>
 
           {groups.map(({ g, items }) => (

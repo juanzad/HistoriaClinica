@@ -1040,7 +1040,7 @@ function HealthApp({ user }: { user: User }) {
               )}
 
               {activeTab === 'labs' && (
-                <LabEvolutionPanel events={events} onImport={handleImportLabReports} />
+                <LabEvolutionPanel events={events} personalData={personalData} onImport={handleImportLabReports} />
               )}
 
               {activeTab === 'effects' && (
