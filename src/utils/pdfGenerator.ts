@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import { PersonalData, MedicalEvent, SideEffectEntry, MetricEntry, LabResults } from '../types';
 import { safeFormatDate } from './dateHelper';
+import { getMilestones, milestoneContext } from './milestones';
 
 export function generateMedicalReportPDF(
   personalData: PersonalData,
@@ -13,6 +14,18 @@ export function generateMedicalReportPDF(
     unit: 'mm',
     format: 'a4'
   });
+
+  const milestones = getMilestones(events);
+  // Ubicación del evento respecto de los hitos (cirugías destacadas), al lado de la fecha
+  const drawMilestoneTag = (event: MedicalEvent, x: number, y: number) => {
+    const ctx = milestoneContext(event, milestones);
+    if (!ctx) return;
+    doc.setFont('Helvetica', 'bold');
+    doc.setFontSize(8);
+    if (ctx.phase === 'hito') doc.setTextColor(180, 83, 9); // amber-700
+    else doc.setTextColor(100, 116, 139);
+    doc.text(ctx.phase === 'hito' ? `HITO: ${ctx.short}` : ctx.short, x, y);
+  };
 
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -180,6 +193,7 @@ export function generateMedicalReportPDF(
         day: 'numeric'
       });
       doc.text(formattedDate, margin + 35, y + 8);
+      drawMilestoneTag(event, margin + 35 + doc.getTextWidth(formattedDate) + 4, y + 8);
 
       // Título
       y += 14;
@@ -280,6 +294,7 @@ export function generateMedicalReportPDF(
         day: 'numeric'
       });
       doc.text(formattedDate, margin + 35, y + 8);
+      drawMilestoneTag(event, margin + 35 + doc.getTextWidth(formattedDate) + 4, y + 8);
 
       // Título
       y += 14;
