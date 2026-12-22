@@ -63,6 +63,7 @@ export interface MedicalEvent {
   notes?: string;
   labResults?: LabResults; // Optional structured lab values
   labValues?: LabValue[];  // Todos los valores del informe (lector de PDF de laboratorio)
+  milestone?: boolean;     // hito destacado de la historia (p. ej. una cirugía); los demás eventos se ubican respecto de él
   createdAt: string;
 }
 

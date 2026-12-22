@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { MedicalEvent, EventType, MedicalFile } from '../types';
 import { safeFormatDate } from '../utils/dateHelper';
+import { getMilestones, milestoneContext } from '../utils/milestones';
 import { 
   Search, 
   Calendar, 
@@ -19,7 +20,8 @@ import {
   Trash2,
   Edit,
   Check,
-  Sparkles
+  Sparkles,
+  Star
 } from 'lucide-react';
 
 interface ClinicalTimelineProps {
@@ -57,6 +59,7 @@ export default function ClinicalTimeline({ events, onAddEvent, onUpdateEvent, on
   const [editInstitution, setEditInstitution] = useState('');
   const [editNotes, setEditNotes] = useState('');
   const [editFiles, setEditFiles] = useState<MedicalFile[]>([]);
+  const [editMilestone, setEditMilestone] = useState(false);
   const [editUploadProgress, setEditUploadProgress] = useState(false);
   const editFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -83,6 +86,7 @@ export default function ClinicalTimeline({ events, onAddEvent, onUpdateEvent, on
     setEditInstitution(event.institution || '');
     setEditNotes(event.notes || '');
     setEditFiles(event.files || []);
+    setEditMilestone(!!event.milestone);
     setDeleteConfirmEventId(null); // Cancelar confirmación de eliminación si estuviera activa
 
     if (event.labResults) {
@@ -155,7 +159,9 @@ export default function ClinicalTimeline({ events, onAddEvent, onUpdateEvent, on
       ast_got: editLabAstGot ? parseFloat(editLabAstGot) : undefined,
     } : undefined;
 
+    const original = events.find((e) => e.id === eventId);
     const updatedEvent: MedicalEvent = {
+      ...original,
       id: eventId,
       date: editDate,
       type: editType,
@@ -166,6 +172,7 @@ export default function ClinicalTimeline({ events, onAddEvent, onUpdateEvent, on
       notes: editNotes || undefined,
       files: editFiles.length > 0 ? editFiles : undefined,
       labResults: labResults,
+      milestone: editMilestone || undefined,
       createdAt: new Date().toISOString()
     };
 
@@ -187,6 +194,7 @@ export default function ClinicalTimeline({ events, onAddEvent, onUpdateEvent, on
   const [newInstitution, setNewInstitution] = useState('');
   const [newNotes, setNewNotes] = useState('');
   const [uploadedFiles, setUploadedFiles] = useState<MedicalFile[]>([]);
+  const [newMilestone, setNewMilestone] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -278,6 +286,7 @@ export default function ClinicalTimeline({ events, onAddEvent, onUpdateEvent, on
       notes: newNotes || undefined,
       files: uploadedFiles.length > 0 ? uploadedFiles : undefined,
       labResults: labResults,
+      milestone: newMilestone || undefined,
       createdAt: new Date().toISOString()
     };
 
@@ -293,6 +302,7 @@ export default function ClinicalTimeline({ events, onAddEvent, onUpdateEvent, on
     setNewInstitution('');
     setNewNotes('');
     setUploadedFiles([]);
+    setNewMilestone(false);
     setLabWbc('');
     setLabNeutrophils('');
     setLabHemoglobin('');
@@ -322,6 +332,25 @@ export default function ClinicalTimeline({ events, onAddEvent, onUpdateEvent, on
       const timeB = new Date(b.date).getTime();
       return sortOrder === 'desc' ? timeB - timeA : timeA - timeB;
     });
+
+  // Hitos (eventos destacados, p. ej. cirugías): se calculan sobre todos los eventos, no solo los filtrados
+  const milestones = getMilestones(events);
+  const unmarkedSurgeries = events
+    .filter((e) => e.type === 'Cirugía' && !e.milestone)
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const toggleMilestone = (event: MedicalEvent) => {
+    onUpdateEvent({ ...event, milestone: event.milestone ? undefined : true });
+  };
+
+  // Colores de la etapa respecto de los hitos: antes del primero, y después de cada uno
+  const PHASE_STYLES = [
+    'bg-slate-100 text-slate-600 border-slate-200',
+    'bg-sky-50 text-sky-700 border-sky-200',
+    'bg-violet-50 text-violet-700 border-violet-200',
+    'bg-emerald-50 text-emerald-700 border-emerald-200',
+  ];
+  const phaseStyle = (index: number) => PHASE_STYLES[Math.min(index + 1, PHASE_STYLES.length - 1)];
 
   // Estilo de badge del tipo de evento
   const getBadgeStyle = (type: EventType) => {
@@ -408,6 +437,11 @@ export default function ClinicalTimeline({ events, onAddEvent, onUpdateEvent, on
                     <option key={t} value={t}>{t}</option>
                   ))}
                 </select>
+                <label className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-amber-800 cursor-pointer">
+                  <input type="checkbox" checked={newMilestone} onChange={(e) => setNewMilestone(e.target.checked)} className="accent-amber-600" />
+                  <Star className="w-3.5 h-3.5 text-amber-500" />
+                  Destacar como hito (p. ej. una cirugía)
+                </label>
               </div>
 
               <div>
@@ -690,6 +724,42 @@ export default function ClinicalTimeline({ events, onAddEvent, onUpdateEvent, on
             </span>
           </div>
 
+          {milestones.length > 0 && (
+            <div className="bg-amber-50/70 border-b border-amber-200 px-4 py-2.5 flex flex-wrap items-center gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 flex items-center gap-1">
+                <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" /> Hitos
+              </span>
+              {milestones.map((m, i) => (
+                <React.Fragment key={m.id}>
+                  {i > 0 && <span className="text-amber-300">→</span>}
+                  <button
+                    onClick={() => setExpandedEvents((prev) => ({ ...prev, [m.id]: true }))}
+                    className="text-[11px] bg-white border border-amber-300 text-amber-900 rounded-full px-2.5 py-0.5 font-semibold hover:bg-amber-100 cursor-pointer"
+                    title={m.title}
+                  >
+                    {m.label} · {safeFormatDate(m.date)}
+                  </button>
+                </React.Fragment>
+              ))}
+            </div>
+          )}
+
+          {unmarkedSurgeries.length > 0 && milestones.length < 2 && (
+            <div className="bg-slate-50 border-b border-slate-200 px-4 py-2.5 text-[11px] text-slate-600 flex flex-wrap items-center gap-2">
+              <span>¿Querés destacar tus cirugías? Cada evento va a mostrar si fue antes, entre o después de ellas:</span>
+              {unmarkedSurgeries.map((e) => (
+                <button
+                  key={e.id}
+                  onClick={() => toggleMilestone(e)}
+                  className="flex items-center gap-1 bg-white border border-amber-300 text-amber-800 rounded-full px-2.5 py-0.5 font-semibold hover:bg-amber-50 cursor-pointer"
+                >
+                  <Star className="w-3 h-3" /> {safeFormatDate(e.date)} · {e.title}
+                </button>
+              ))}
+              <span className="text-slate-400">Si falta alguna, agregala como evento «Cirugía» y marcá «Destacar como hito».</span>
+            </div>
+          )}
+
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
@@ -704,23 +774,34 @@ export default function ClinicalTimeline({ events, onAddEvent, onUpdateEvent, on
               <tbody className="divide-y divide-slate-100">
                 {filteredEvents.map((event, index) => {
                   const isExpanded = expandedEvents[event.id];
+                  const ctx = milestoneContext(event, milestones);
+                  const isMilestone = ctx?.phase === 'hito';
                   return (
                     <React.Fragment key={event.id}>
                       {/* Fila principal */}
                       <tr 
                         onClick={() => toggleExpand(event.id)}
-                        className={`hover:bg-blue-50/50 transition-colors cursor-pointer select-none ${index % 2 === 1 ? 'bg-slate-50/30' : 'bg-white'}`}
+                        className={`transition-colors cursor-pointer select-none ${isMilestone ? 'bg-amber-50 hover:bg-amber-100/70 border-l-4 border-l-amber-400' : `hover:bg-blue-50/50 ${index % 2 === 1 ? 'bg-slate-50/30' : 'bg-white'}`}`}
                       >
-                        <td className="px-4 py-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                        <td className={`px-4 py-3 font-mono text-[11px] whitespace-nowrap ${isMilestone ? 'text-amber-900 font-bold' : 'text-slate-500'}`}>
                           {safeFormatDate(event.date)}
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-2">
+                            {isMilestone && <Star className="w-4 h-4 shrink-0 fill-amber-400 text-amber-500" />}
                             <span className={`px-1.5 py-0.5 text-[9px] font-bold uppercase rounded border ${getBadgeStyle(event.type)}`}>
                               {event.type}
                             </span>
                             <span className="font-bold text-slate-800 text-[13px]">{event.title}</span>
                           </div>
+                          {ctx && (
+                            <span
+                              className={`inline-block mt-1 px-1.5 py-0.5 text-[10px] font-semibold rounded border ${isMilestone ? 'bg-amber-400 text-white border-amber-500 uppercase tracking-wide' : phaseStyle(ctx.index)}`}
+                              title={ctx.details.join('\n')}
+                            >
+                              {isMilestone ? `★ Hito: ${ctx.short}` : ctx.short}
+                            </span>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-slate-600">
                           <span className="font-semibold text-slate-700">{event.professional}</span>
@@ -791,6 +872,11 @@ export default function ClinicalTimeline({ events, onAddEvent, onUpdateEvent, on
                                         <option key={t} value={t}>{t}</option>
                                       ))}
                                     </select>
+                                    <label className="mt-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-amber-800 cursor-pointer">
+                                      <input type="checkbox" checked={editMilestone} onChange={(e) => setEditMilestone(e.target.checked)} className="accent-amber-600" />
+                                      <Star className="w-3.5 h-3.5 text-amber-500" />
+                                      Destacar como hito
+                                    </label>
                                   </div>
 
                                   <div>
@@ -1017,6 +1103,14 @@ export default function ClinicalTimeline({ events, onAddEvent, onUpdateEvent, on
                             ) : (
                               /* VISTA NORMAL DE DETALLES DEL EVENTO */
                               <div className="space-y-3">
+                                {ctx && ctx.details.length > 0 && (
+                                  <div className="bg-amber-50/60 border border-amber-200 p-2.5 rounded-lg text-xs text-amber-900">
+                                    <span className="font-bold block mb-0.5 text-[10px] uppercase text-amber-700">Respecto de los hitos:</span>
+                                    <ul className="space-y-0.5">
+                                      {ctx.details.map((d) => <li key={d}>{d}</li>)}
+                                    </ul>
+                                  </div>
+                                )}
                                 <div>
                                   <h4 className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Descripción detallada:</h4>
                                   <p className="text-sm text-slate-700 mt-1 whitespace-pre-wrap leading-relaxed">{event.description}</p>
@@ -1193,6 +1287,13 @@ export default function ClinicalTimeline({ events, onAddEvent, onUpdateEvent, on
                                     </div>
                                   ) : (
                                     <div className="flex items-center gap-3">
+                                      <button
+                                        onClick={() => toggleMilestone(event)}
+                                        className="flex items-center gap-1 text-[11px] text-amber-700 hover:text-amber-900 font-bold transition-colors cursor-pointer"
+                                      >
+                                        <Star className={`w-3.5 h-3.5 ${event.milestone ? 'fill-amber-400' : ''}`} />
+                                        {event.milestone ? 'Quitar hito' : 'Destacar como hito'}
+                                      </button>
                                       <button
                                         onClick={() => startEditingEvent(event)}
                                         className="flex items-center gap-1 text-[11px] text-blue-600 hover:text-blue-800 font-bold transition-colors cursor-pointer"

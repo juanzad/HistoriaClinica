@@ -68,6 +68,7 @@ function parseEvent(v: unknown): MedicalEvent | null {
       ? v.labValues.map(parseLabValue).filter((x: LabValue | null): x is LabValue => x !== null)
       : undefined,
     files: Array.isArray(v.files) ? v.files : undefined,
+    milestone: v.milestone === true ? true : undefined,
     createdAt: str(v.createdAt) || new Date().toISOString(),
   };
 }
