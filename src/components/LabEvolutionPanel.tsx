@@ -2,10 +2,10 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceArea, ReferenceLine,
 } from 'recharts';
-import { FlaskConical, FileUp, ChevronDown, ChevronRight, ArrowUpRight, ArrowDownRight, Minus, AlertTriangle, Info, ListChecks, FileDown } from 'lucide-react';
+import { FlaskConical, FileUp, ChevronDown, ChevronRight, ArrowUpRight, ArrowDownRight, Minus, AlertTriangle, Info, ListChecks, FileDown, Search, X } from 'lucide-react';
 import { MedicalEvent, PersonalData } from '../types';
 import { generateLabComparisonPDF } from '../utils/labPdf';
-import { buildLabSeries, LabSeries, Evolution, LAB_GROUPS, eventLabValues, paramInfo } from '../utils/labCatalog';
+import { buildLabSeries, LabSeries, Evolution, LAB_GROUPS, eventLabValues, paramInfo, normalizeName, findParam } from '../utils/labCatalog';
 import LabImportModal, { LabImportItem } from './LabImportModal';
 
 interface Props {
@@ -121,6 +121,113 @@ function SeriesChart({ s, treatments }: { s: LabSeries; treatments: MedicalEvent
   );
 }
 
+const STEP_SAME_PCT = 1; // cambios menores al 1 % entre dos análisis se muestran como "igual"
+
+function stepChange(prev: { value: number; qualifier?: string } | undefined, cur: { value: number; qualifier?: string }) {
+  if (!prev) return { text: 'Primer valor', cls: 'text-slate-400' };
+  if (prev.qualifier || cur.qualifier) return { text: cur.value === prev.value ? '= Igual' : 'Sin comparación exacta', cls: 'text-slate-500' };
+  const p = prev.value === 0 ? (cur.value === 0 ? 0 : 100) : ((cur.value - prev.value) / Math.abs(prev.value)) * 100;
+  if (Math.abs(p) < STEP_SAME_PCT) return { text: '= Igual', cls: 'text-slate-500' };
+  const pctTxt = `${p > 0 ? '+' : ''}${p.toFixed(1).replace('.', ',')} %`;
+  return p > 0 ? { text: `↑ Subió ${pctTxt}`, cls: 'text-slate-700 font-semibold' } : { text: `↓ Bajó ${pctTxt}`, cls: 'text-slate-700 font-semibold' };
+}
+
+function summarySentence(s: LabSeries) {
+  if (s.points.length < 2) return `Hay un solo valor, del ${fmtDate(s.last.date)}.`;
+  const unit = s.unit ? ` ${s.unit}` : '';
+  const from = `${s.first.qualifier ?? ''}${fmt(s.first.value)}${unit}`;
+  const to = `${s.last.qualifier ?? ''}${fmt(s.last.value)}${unit}`;
+  const trend = s.trend === 'sube' ? 'tiende a subir' : s.trend === 'baja' ? 'tiende a bajar' : 'se mantiene estable';
+  return `${s.points.length} valores entre el ${fmtDate(s.first.date)} y el ${fmtDate(s.last.date)}: pasó de ${from} a ${to} (${signedPct(s.changeFirstPct)}) y en todo el período ${trend}.`;
+}
+
+function LabSearch({ all, events, treatments }: { all: LabSeries[]; events: MedicalEvent[]; treatments: MedicalEvent[] }) {
+  const [query, setQuery] = useState('');
+  const q = normalizeName(query);
+  const results = useMemo(() => {
+    if (q.length < 2) return [];
+    const viaCatalog = findParam(query)?.key;
+    return all.filter((s) => {
+      if (s.key === viaCatalog) return true;
+      const names = [s.label, s.key.replace(/_/g, ' ')];
+      for (const e of events) for (const v of eventLabValues(e)) if (v.key === s.key) names.push(v.name);
+      return names.some((n) => normalizeName(n).includes(q));
+    });
+  }, [q, all, events]);
+  const titleOf = (id: string) => events.find((e) => e.id === id)?.title ?? '';
+
+  return (
+    <section className="bg-white rounded-2xl border border-slate-100 shadow-sm p-4 space-y-4" id="lab-search">
+      <div>
+        <label htmlFor="lab-search-input" className="text-sm font-semibold text-slate-700 flex items-center gap-2 mb-2">
+          <Search className="w-4 h-4 text-blue-600" /> Buscar un valor
+        </label>
+        <div className="relative max-w-md">
+          <input
+            id="lab-search-input" list="lab-search-options" value={query} onChange={(e) => setQuery(e.target.value)}
+            placeholder="Escribe, por ejemplo: creatinina, TSH, plaquetas…"
+            className="w-full pl-3 pr-9 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-200"
+            autoComplete="off"
+          />
+          {query && (
+            <button onClick={() => setQuery('')} className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 cursor-pointer" aria-label="Borrar búsqueda">
+              <X className="w-4 h-4" />
+            </button>
+          )}
+          <datalist id="lab-search-options">
+            {all.map((s) => <option key={s.key} value={s.label} />)}
+          </datalist>
+        </div>
+        <p className="text-[11px] text-slate-500 mt-1">Busca en todos tus análisis, también en los que no están marcados para comparar.</p>
+      </div>
+
+      {q.length >= 2 && results.length === 0 && (
+        <p className="text-sm text-slate-500" data-testid="lab-search-empty">No encontré "{query}" en tus análisis.</p>
+      )}
+
+      {results.map((s) => (
+        <div key={s.key} className="border border-slate-100 rounded-xl p-4 space-y-3" data-testid="lab-search-result">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h4 className="font-bold text-slate-900">{s.label} {s.unit && <span className="font-normal text-slate-400 text-sm">({s.unit})</span>}</h4>
+            <span className="text-xs text-slate-500">{s.group} · Rango normal: {s.refText || rangeLabel(s)}</span>
+          </div>
+          <p className="text-sm text-slate-700">{summarySentence(s)}</p>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+            <div className="bg-slate-50 rounded-lg p-2"><p className="text-[10px] uppercase text-slate-400 font-bold">Último</p><p className="font-bold text-slate-900">{s.last.qualifier ?? ''}{fmt(s.last.value)} <span className="font-normal text-slate-400">{s.unit}</span> <StatusBadge s={s} /></p><p className="text-slate-500">{fmtDate(s.last.date)}</p></div>
+            <div className="bg-slate-50 rounded-lg p-2"><p className="text-[10px] uppercase text-slate-400 font-bold">vs. anterior</p><p className="font-bold text-slate-900">{signedPct(s.changePrevPct)}</p></div>
+            <div className="bg-slate-50 rounded-lg p-2"><p className="text-[10px] uppercase text-slate-400 font-bold">vs. primero</p><p className="font-bold text-slate-900">{signedPct(s.changeFirstPct)}</p></div>
+            <div className="bg-slate-50 rounded-lg p-2"><p className="text-[10px] uppercase text-slate-400 font-bold">Mín – máx</p><p className="font-bold text-slate-900">{fmt(s.min)} – {fmt(s.max)}</p></div>
+            <div className="bg-slate-50 rounded-lg p-2"><p className="text-[10px] uppercase text-slate-400 font-bold">Tendencia</p><p className="font-bold"><TrendIcon s={s} /></p><p className={EVOLUTION_VIEW[s.evolution].cls}>{EVOLUTION_VIEW[s.evolution].text}</p></div>
+          </div>
+          {s.points.length >= 2 && <SeriesChart s={s} treatments={treatments} />}
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs" data-testid="lab-search-table">
+              <thead className="text-[10px] uppercase tracking-wider text-slate-400">
+                <tr><th className="p-2 text-left">Fecha</th><th className="p-2 text-right">Valor</th><th className="p-2 text-left">Respecto del anterior</th><th className="p-2 text-left">Estado</th><th className="p-2 text-left">Análisis</th></tr>
+              </thead>
+              <tbody>
+                {[...s.points].map((p, i) => ({ p, ch: stepChange(s.points[i - 1], p) })).reverse().map(({ p, ch }) => {
+                  const low = s.refLow !== undefined && p.value < s.refLow;
+                  const high = s.refHigh !== undefined && p.value > s.refHigh;
+                  return (
+                    <tr key={p.eventId + p.date} className="border-t border-slate-100">
+                      <td className="p-2 font-semibold text-slate-800 whitespace-nowrap">{fmtDate(p.date)}</td>
+                      <td className={`p-2 text-right font-mono whitespace-nowrap ${low || high ? 'text-orange-700 font-bold' : 'text-slate-900'}`}>{p.qualifier ?? ''}{fmt(p.value)} {s.unit}</td>
+                      <td className={`p-2 whitespace-nowrap ${ch.cls}`}>{ch.text}</td>
+                      <td className="p-2 whitespace-nowrap">{low ? <span className="text-orange-700 font-semibold">Bajo</span> : high ? <span className="text-orange-700 font-semibold">Alto</span> : s.refLow === undefined && s.refHigh === undefined ? <span className="text-slate-400">—</span> : <span className="text-green-700">En rango</span>}</td>
+                      <td className="p-2 text-slate-500">{titleOf(p.eventId)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 export default function LabEvolutionPanel({ events, personalData, onImport }: Props) {
   const [showImport, setShowImport] = useState(false);
   const [onlyOut, setOnlyOut] = useState(false);
@@ -140,6 +247,7 @@ export default function LabEvolutionPanel({ events, personalData, onImport }: Pr
   );
   const included = useMemo(() => labEvents.filter((e) => !excluded.includes(e.id)), [labEvents, excluded]);
   const series = useMemo(() => buildLabSeries(included), [included]);
+  const allSeries = useMemo(() => buildLabSeries(labEvents), [labEvents]);
   const toggleEvent = (id: string) =>
     setExcluded((x) => (x.includes(id) ? x.filter((i) => i !== id) : [...x, id]));
   const setAll = (on: boolean) =>
@@ -197,6 +305,8 @@ export default function LabEvolutionPanel({ events, personalData, onImport }: Pr
           </div>
         )}
       </div>
+
+      {labEvents.length > 0 && <LabSearch all={allSeries} events={labEvents} treatments={treatments} />}
 
       {labEvents.length > 0 && (
         <section className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden" id="lab-picker">
